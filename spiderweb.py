@@ -1,19 +1,22 @@
 # ------------------------------------------------------------
 # dashboard_ecorys.py
-#   • Radar (thema’s) NL-100  – NL / Maastricht / Groningen
-#   • Klik op een thema  →  losse trendgrafieken
-#       – 1 grafiek per indicator, titel = Uitleg-tekst
-#       – lijnen voor Nederland, Maastricht en Groningen
+#   Radar (NL=100) + losse trendlijnen per indicator
+#   Render.com-ready (PORT + relatieve paden)
 # ------------------------------------------------------------
-import pandas as pd, numpy as np
+import os
+from pathlib import Path
+
+import pandas as pd
+import numpy as np
 import plotly.graph_objects as go
 from dash import Dash, dcc, html, Input, Output
 
-# ───────── 0. BASIS ─────────────────────────────────────────
-CSV_PAD  = r"C:\Users\Bram.Wersch\OneDrive - Ecorys\Desktop\rmbw2024_data_python.csv"
+# ───────── 0. PADEN & BASIS ─────────────────────────────────
+BASE_DIR = Path(__file__).resolve().parent
+CSV_PAD  = BASE_DIR / "rmbw2024_data_python.csv"    # <== relatieve CSV
 MAX_JAAR = 2023
 
-COLORS       = ["#CAD4DA", "#3FA8DF", "#006EB8"]  # grijs – licht- & donkerblauw
+COLORS       = ["#CAD4DA", "#3FA8DF", "#006EB8"]    # grijs, licht- & donkerblauw
 FONT_FAMILY  = "Segoe UI, Arial, sans-serif"
 REG          = {"NL": "NL01", "MA": "GM0935", "GR": "GM0014"}
 REG_LABELS   = {REG["NL"]: "Nederland", REG["MA"]: "Maastricht", REG["GR"]: "Groningen"}
@@ -61,7 +64,7 @@ IND_THEME = {
     "Sociale cohesie":                                  "Sociaal kapitaal",
 }
 
-# ───────── 2. RICHTING +/− ──────────────────────────────────
+# ───────── 2. RICHTING (+1 hoger beter, −1 lager beter) ─────
 NEG = ["werkloos","onveilig","fijnstof","overgewicht","schuld",
        "ziekten","afstand","stikstof","fosfaat","bebouwd",
        "misdrijven","delicten"]
@@ -80,7 +83,6 @@ latest = (df[df["waarde"].notna()]
             .groupby(["indicator","statcode"],as_index=False)
             .first())
 
-# Index (NL = 100)
 nl_ref = latest[latest["statcode"]==REG["NL"]].set_index("indicator")
 latest["index"] = latest.apply(
     lambda r: np.nan if r["indicator"] not in nl_ref.index
@@ -89,13 +91,14 @@ latest["index"] = latest.apply(
                     else nl_ref.at[r["indicator"],"waarde"]/r["waarde"]*100),
     axis=1)
 
-# ───────── 4. THEMA-RADAR ──────────────────────────────────
+# ───────── 4. THEMA-RADAR ------------------------------------------------------
 rad = (latest.assign(Thema=lambda x:x["Thema"])
-       .groupby(["Thema","statcode"])["index"].mean()
+       .groupby(["Thema","statcode"])["index"]
+       .mean()
        .unstack("statcode")
        .reindex(columns=list(REG.values())))
 themes = rad.index.tolist()
-cmap = {REG["NL"]:COLORS[0], REG["MA"]:COLORS[1], REG["GR"]:COLORS[2]}
+cmap   = {REG["NL"]:COLORS[0], REG["MA"]:COLORS[1], REG["GR"]:COLORS[2]}
 
 def radar_trace(code,label):
     vals = rad[code]
@@ -105,10 +108,10 @@ def radar_trace(code,label):
         line=dict(color=cmap[code],width=2),
         fill="toself", fillcolor=hex_rgba(cmap[code]))
 
-fig_radar = go.Figure([t for t in
-    (radar_trace(REG["NL"],"Nederland"),
-     radar_trace(REG["MA"],"Maastricht"),
-     radar_trace(REG["GR"],"Groningen")) if t])
+fig_radar = go.Figure([t for t in (
+    radar_trace(REG["NL"],"Nederland"),
+    radar_trace(REG["MA"],"Maastricht"),
+    radar_trace(REG["GR"],"Groningen")) if t])
 
 rad_max=np.nanmax(rad.values) if np.isfinite(rad.values).any() else 120
 fig_radar.update_layout(
@@ -121,7 +124,7 @@ fig_radar.update_layout(
     font=dict(family=FONT_FAMILY,size=12),
     clickmode="event+select")
 
-# ───────── 5. HELPER: lijnfiguur per indicator ─────────────
+# ───────── 5. HELPER: lijnfiguur per indicator -------------------------------
 def fig_indicator(indicator:str, uitleg:str):
     fig = go.Figure()
     for code in REG.values():
@@ -135,8 +138,7 @@ def fig_indicator(indicator:str, uitleg:str):
                 line=dict(color=cmap[code],width=3),
                 marker=dict(size=6)))
     if not fig.data:
-        fig.add_annotation(text="Geen data", xref="paper",yref="paper",
-                           x=0.5,y=0.5,showarrow=False)
+        fig.add_annotation(text="Geen data",x=.5,y=.5,xref="paper",yref="paper",showarrow=False)
     fig.update_layout(
         title=dict(text=uitleg, font=dict(size=16)),
         yaxis=dict(title="Waarde", gridcolor="#F0F0F0"),
@@ -156,7 +158,7 @@ def make_graph_list(thema:str):
         graphs.append(html.P("Geen data in dit thema."))
     return graphs
 
-# ───────── 6. DASH-LAY-OUT ─────────────────────────────────
+# ───────── 6. DASH-LAYOUT ------------------------------------------------------
 app = Dash(__name__)
 app.title="Brede welvaart – Ecorys"
 app.layout = html.Div([
@@ -169,7 +171,7 @@ app.layout = html.Div([
     ],className="ec-container")
 ],className="ec-body")
 
-# ───────── 7. CALLBACK ─────────────────────────────────────
+# ───────── 7. CALLBACK ---------------------------------------------------------
 @app.callback(
     Output("trend-container","children"),
     Output("helper","children"),
@@ -182,7 +184,7 @@ def update_trends(click):
     th = click["points"][0]["theta"]
     return make_graph_list(th), ""
 
-# ───────── 8. INLINE CSS ──────────────────────────────────
+# ───────── 8. INLINE CSS -------------------------------------------------------
 app.index_string=f"""
 <!DOCTYPE html><html><head>{{%metas%}}<title>{{%title%}}</title>{{%favicon%}}{{%css%}}
 <style>
@@ -193,6 +195,7 @@ app.index_string=f"""
 </style></head><body class="ec-body">{{%app_entry%}}
 <footer>{{%config%}}{{%scripts%}}{{%renderer%}}</footer></body></html>"""
 
-# ───────── 9. RUN ─────────────────────────────────────────
+# ───────── 9. START (Works local + Render) -------------------------------------
 if __name__=="__main__":
-    app.run(debug=False)
+    PORT = int(os.getenv("PORT", 8050))          # Render geeft eigen poort
+    app.run(host="0.0.0.0", port=PORT, debug=False)
